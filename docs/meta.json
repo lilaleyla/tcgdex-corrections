@@ -1,12 +1,9 @@
 {
-  "lastRun": "2026-11-27T18:22:36+00:00",
+  "lastRun": "2026-12-13T12:10:29+00:00",
   "release": "v2.49.0",
-  "base": "5fbf524a3650cbf33926382388133c5a14965840",
-  "edge": "f4c5c759a18d154fba6de71d96c49a56eac73602",
-  "cardCorrections": 1319,
-  "officialCheck": {
-    "checked": 40,
-    "mismatches": 2
-  },
-  "durationSeconds": 18
+  "base": "444a7c98bb27f7b3c70515c299fdb7f87941bb39",
+  "edge": "110917524aefd6eee70d40e008e73bf629c227ff",
+  "cardCorrections": 0,
+  "officialCheck": null,
+  "durationSeconds": 0
 }
