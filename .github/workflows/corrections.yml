@@ -1,0 +1,92 @@
+name: Korrekturen erzeugen
+
+on:
+  schedule:
+    - cron: "23 3 * * *"   # jede Nacht 03:23 UTC
+  workflow_dispatch:        # zusätzlich per Hand unter "Actions" startbar
+
+permissions:
+  contents: write
+
+concurrency:
+  group: corrections
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: cards-database holen
+        run: |
+          git clone --filter=blob:none https://github.com/tcgdex/cards-database.git cdb
+          BASE_TAG=$(git -C cdb tag --list 'v*' --sort=-v:refname | head -n1)
+          test -n "$BASE_TAG"
+          echo "BASE_TAG=$BASE_TAG" >> "$GITHUB_ENV"
+          echo "Letztes Release: $BASE_TAG"
+
+      - name: edge-Image laden
+        run: |
+          docker pull tcgdex/server:edge
+          EDGE_REV=$(docker image inspect tcgdex/server:edge \
+            --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
+          # Das Image muss zu einem Commit gehören, den wir vergleichen können.
+          git -C cdb cat-file -e "${EDGE_REV}^{commit}"
+          echo "EDGE_REV=$EDGE_REV" >> "$GITHUB_ENV"
+          echo "edge-Stand: $EDGE_REV"
+
+      # Die offizielle API steht nicht immer genau auf dem Tag, manchmal auch
+      # ein paar Commits später. Ein paar Abfragen verraten den genauen Stand.
+      - name: Stand der offiziellen API ermitteln
+        run: |
+          BASE_REV=$(python3 scripts/find_deployed.py cdb "$BASE_TAG" "$EDGE_REV")
+          echo "BASE_REV=$BASE_REV" >> "$GITHUB_ENV"
+          echo "Offizielle API: $BASE_REV"
+
+      # TCGdex veröffentlicht dafür kein Image. Wir bauen es einmal pro Stand
+      # selbst und heben es im Cache auf.
+      - name: Vergleichs-Image aus dem Cache
+        id: base-cache
+        uses: actions/cache@v4
+        with:
+          path: base-image.tar
+          key: tcgdex-base-${{ env.BASE_REV }}
+
+      - name: Vergleichs-Image bauen
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none https://github.com/tcgdex/cards-database.git base
+          git -C base checkout --quiet "$BASE_REV"
+          docker build -t tcgdex-base:release base
+          docker save tcgdex-base:release -o base-image.tar
+
+      - name: Vergleichs-Image laden
+        if: steps.base-cache.outputs.cache-hit == 'true'
+        run: docker load -i base-image.tar
+
+      - name: Server starten
+        run: bash scripts/start_servers.sh tcgdex-base:release tcgdex/server:edge
+
+      - name: Korrekturen berechnen
+        run: |
+          python3 scripts/build_corrections.py \
+            --cdb cdb \
+            --release-tag "$BASE_TAG" \
+            --base-rev "$BASE_REV" \
+            --edge-rev "$EDGE_REV" \
+            --base-url http://localhost:3001 \
+            --edge-url http://localhost:3002 \
+            --out docs
+
+      # meta.json ändert sich bei jedem Lauf. Der tägliche Commit hält das Repo
+      # aktiv, sonst schaltet GitHub den Zeitplan nach 60 Tagen ab.
+      - name: Veröffentlichen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          git diff --cached --quiet && exit 0
+          git commit -m "Korrekturen ${BASE_REV:0:7} → ${EDGE_REV:0:7}"
+          git push

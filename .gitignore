@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Arbeitsdateien der Action
+cdb/
+base/
+base-image.tar
